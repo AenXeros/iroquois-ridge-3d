@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Iroquois Ridge High School 3D</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 640px; overflow: hidden; font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #app { position: fixed; inset: 0; border-radius: var(--radius, 0); overflow: hidden; background: #bcd6ec; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  .panel {
+    position: absolute; left: 12px; top: 12px; max-width: calc(100% - 24px);
+    background: rgba(18, 24, 32, .78); color: #f1f4f8; border-radius: 10px; padding: 10px 12px;
+    backdrop-filter: blur(6px);
+  }
+  .panel h1 { margin: 0 0 2px; font-size: 15px; font-weight: 600; }
+  .panel p { margin: 0 0 8px; font-size: 12px; color: #b9c4d1; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; }
+  button {
+    font: inherit; font-size: 12px; color: #f1f4f8; background: rgba(255, 255, 255, .12);
+    border: 1px solid rgba(255, 255, 255, .22); border-radius: 6px; padding: 4px 9px; cursor: pointer;
+  }
+  button:hover { background: rgba(255, 255, 255, .22); }
+  button.primary { background: #2f7de1; border-color: #2f7de1; }
+  .hint { position: absolute; right: 12px; bottom: 10px; font-size: 11px; color: rgba(20, 30, 40, .75); background: rgba(255, 255, 255, .6); padding: 3px 8px; border-radius: 6px; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="app">
+  <canvas id="view"></canvas>
+  <div class="panel">
+    <h1>Iroquois Ridge High School</h1>
+    <p>Drag to orbit, scroll to zoom, right-drag to pan.</p>
+    <div class="row">
+      <button data-view="hero">Aerial</button>
+      <button data-view="entrance">Entrance</button>
+      <button data-view="track">Track</button>
+      <button data-view="top">Top</button>
+      <button id="spin">Spin</button>
+      <button id="glb" class="primary">Download .glb</button>
+    </div>
+  </div>
+  <div class="hint">Heights estimated from aerial shadows</div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+
+/*__MODEL__*/
+
+const canvas = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xbcd6ec);
+scene.fog = new THREE.Fog(0xbcd6ec, 500, 1500);
+
+const { group, rotunda, triangles } = buildSchool(THREE);
+scene.add(group);
+
+// lettering on the rotunda fascia (browser only, so it is also in the .glb you download here)
+{
+  const c = document.createElement('canvas'); c.width = 2048; c.height = 96;
+  const g = c.getContext('2d');
+  g.fillStyle = '#cfc6b4'; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = '#4f7f93'; g.font = '700 62px Georgia, "Times New Roman", serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText('IROQUOIS   RIDGE   HIGH   SCHOOL', c.width / 2, c.height / 2 + 4);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+  const arc = 150 * Math.PI / 180;
+  const geo = new THREE.CylinderGeometry(rotunda.r + 0.03, rotunda.r + 0.03, rotunda.h - 0.2, 64, 1, true, -45 * Math.PI / 180 - arc / 2, arc);
+  const sign = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9, name: 'sign' }));
+  sign.name = 'sign'; sign.position.set(rotunda.u, rotunda.y, -rotunda.v);
+  group.add(sign);
+}
+
+scene.add(new THREE.HemisphereLight(0xe6f1ff, 0x8d927c, 1.15));
+const sun = new THREE.DirectionalLight(0xfff3df, 2.6);
+sun.position.set(30 + 0.357 * 320, 330, -30 + 0.934 * 320); // same sun direction as the aerial photo
+sun.target.position.set(30, 0, -30);
+sun.castShadow = true;
+sun.shadow.mapSize.set(4096, 4096);
+Object.assign(sun.shadow.camera, { left: -240, right: 240, top: 240, bottom: -240, near: 50, far: 900 });
+sun.shadow.camera.updateProjectionMatrix();
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.25;
+scene.add(sun, sun.target);
+
+const camera = new THREE.PerspectiveCamera(42, 1, 2, 3000);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.495; controls.minDistance = 12; controls.maxDistance = 900;
+
+const views = {
+  hero:     { pos: [-150, 105, 175], look: [14, 4, -18] },
+  entrance: { pos: [-70, 9, 66], look: [-24, 5, 18] },
+  track:    { pos: [205, 55, 40], look: [95, 0, -55] },
+  top:      { pos: [30, 420, -19.9], look: [30, 0, -20] },
+};
+function setView(name) {
+  const v = views[name] || views.hero;
+  camera.position.set(...v.pos); controls.target.set(...v.look); controls.update();
+}
+setView((location.hash || '').slice(1) || window.__VIEW || 'hero');
+document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
+document.getElementById('spin').addEventListener('click', () => { controls.autoRotate = !controls.autoRotate; controls.autoRotateSpeed = 0.8; });
+document.getElementById('glb').addEventListener('click', () => {
+  new GLTFExporter().parse(group, glb => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([glb], { type: 'model/gltf-binary' }));
+    a.download = 'iroquois-ridge-high-school.glb'; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }, err => console.error(err), { binary: true });
+});
+
+function resize() {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(canvas);
+resize();
+console.log('school model triangles:', triangles);
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+</script>
+</body>
+</html>

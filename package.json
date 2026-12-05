@@ -1,0 +1,7 @@
+{
+  "name": "iroquois-ridge-3d",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node src/build.mjs" },
+  "dependencies": { "three": "0.160.0" }
+}
